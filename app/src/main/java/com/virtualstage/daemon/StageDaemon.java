@@ -63,7 +63,7 @@ import org.json.JSONObject;
 @SuppressLint("PrivateApi")
 public final class StageDaemon {
     private static final String TAG = StageConstants.DAEMON_TAG;
-    private static final String APP_PACKAGE = "io.github.linoleic.virtualstage";
+    private static final String APP_PACKAGE = com.virtualstage.BuildConfig.APPLICATION_ID;
     private static final String DAEMON_APK_PATH = resolveApkPath();
     private static final int FLAG_RECEIVER_INCLUDE_BACKGROUND = 0x01000000;
     private static final int MAX_CLIENT_THREADS = 16;
@@ -603,6 +603,10 @@ public final class StageDaemon {
         }
     }
 
+    void startLoopbackListenerForService(ExecutorService clientPool) {
+        startLoopbackListener(clientPool);
+    }
+
     private void startLoopbackListener(ExecutorService clientPool) {
         try {
             String token = DaemonLoopbackAuth.generateToken();
@@ -642,6 +646,7 @@ public final class StageDaemon {
     }
 
     private void publishLoopbackEndpoints() {
+        if (shizukuMode) return;
         int port = this.loopbackPort;
         String token = this.loopbackToken;
         if (port <= 0 || token == null) return;
@@ -657,6 +662,7 @@ public final class StageDaemon {
     }
 
     private void clearLoopbackEndpoints() {
+        if (shizukuMode) return;
         File appEndpoint = resolveAppEndpointFile();
         if (appEndpoint != null && appEndpoint.exists()) {
             DaemonLoopbackAuth.writeFileInPlace(appEndpoint, "");
@@ -795,6 +801,7 @@ public final class StageDaemon {
             lastNotifiedStagedAtMs = 0L;
         }
         running.set(false);
+        closeTcpServerQuietly(tcpServerSocket);
         displayPool.shutdown();
     }
 
@@ -940,6 +947,8 @@ public final class StageDaemon {
                 }
                 case "FIND_TASK":
                     return FgaBridgeHelper.findStagedTaskJson(displayPool, taskQuery, parts.length >= 2 ? parts[1].trim() : "").toString();
+                case "BRIDGE_ENDPOINT":
+                    return FgaBridgeHelper.buildEndpointJson(loopbackPort, loopbackToken, Process.myPid()).toString();
                 case "PUBLISH_ENDPOINTS":
                     if (loopbackPort > 0 && loopbackToken != null) {
                         publishLoopbackEndpoints();

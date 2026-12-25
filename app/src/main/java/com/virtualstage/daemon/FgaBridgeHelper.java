@@ -114,6 +114,17 @@ final class FgaBridgeHelper {
         }
     }
 
+    static JSONObject buildEndpointJson(int port, String token, int pid) throws Exception {
+        if (port <= 0 || token == null || token.isEmpty()) {
+            return new JSONObject().put("ok", false).put("error", "loopback unavailable");
+        }
+        return new JSONObject()
+                .put("ok", true)
+                .put("port", port)
+                .put("token", token)
+                .put("pid", pid);
+    }
+
     static JSONObject findStagedTaskJson(
             VirtualDisplayPool displayPool,
             VirtualDisplayPool.TaskQuery taskQuery,

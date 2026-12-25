@@ -323,21 +323,23 @@ private fun BackendModeCard(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
             iconTint = MaterialTheme.colorScheme.onSecondaryContainer
         )
-        val modes = BackendMode.entries
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            modes.forEachIndexed { index, mode ->
-                val label = when (mode) {
-                    BackendMode.AUTO -> stringResource(R.string.backend_mode_auto)
-                    BackendMode.ROOT_LSPOSED -> stringResource(R.string.backend_mode_root)
-                    BackendMode.SHIZUKU -> stringResource(R.string.backend_mode_shizuku)
-                }
-                SegmentedButton(
-                    selected = config.backendMode == mode,
-                    onClick = { onChange(config.copy(backendMode = mode)) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
-                    icon = {}
-                ) {
-                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!com.virtualstage.BuildConfig.SHIZUKU_ONLY) {
+            val modes = BackendMode.entries
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                modes.forEachIndexed { index, mode ->
+                    val label = when (mode) {
+                        BackendMode.AUTO -> stringResource(R.string.backend_mode_auto)
+                        BackendMode.ROOT_LSPOSED -> stringResource(R.string.backend_mode_root)
+                        BackendMode.SHIZUKU -> stringResource(R.string.backend_mode_shizuku)
+                    }
+                    SegmentedButton(
+                        selected = config.backendMode == mode,
+                        onClick = { onChange(config.copy(backendMode = mode)) },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                        icon = {}
+                    ) {
+                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }

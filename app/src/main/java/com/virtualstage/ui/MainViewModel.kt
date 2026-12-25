@@ -118,11 +118,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun refreshAll() {
         val app = getApplication<Application>()
-        val needRootCheck = _uiState.value.rootAvailable == null
-        val currentModePref = _uiState.value.config.backendMode
+        val shizukuOnly = com.virtualstage.BuildConfig.SHIZUKU_ONLY
+        val needRootCheck = !shizukuOnly && _uiState.value.rootAvailable == null
+        val currentModePref = if (shizukuOnly) BackendMode.SHIZUKU else _uiState.value.config.backendMode
         val snapshot = withContext(Dispatchers.IO) {
-            val ls = SuHelper.isModuleActiveInLSPosed()
-            val rt = if (needRootCheck) SuHelper.isRootAvailable() else _uiState.value.rootAvailable
+            val ls = if (shizukuOnly) false else SuHelper.isModuleActiveInLSPosed()
+            val rt = when {
+                shizukuOnly -> false
+                needRootCheck -> SuHelper.isRootAvailable()
+                else -> _uiState.value.rootAvailable
+            }
             val sz = ShizukuBridge.refreshStatus()
             val effectiveRoot = rt == true
             val shouldBindShizuku = (currentModePref == BackendMode.SHIZUKU || (currentModePref == BackendMode.AUTO && !effectiveRoot)) &&

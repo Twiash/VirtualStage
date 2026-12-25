@@ -48,11 +48,12 @@ internal object DaemonClient {
     private const val PREF_CONFIG_JSON = "config_json"
     private const val PREF_BACKEND_MODE = "backend_mode"
     private const val FALLBACK_APP_ENDPOINT_PATH =
-        "/data/user/0/io.github.linoleic.virtualstage/files/${StageConstants.DAEMON_APP_ENDPOINT_FILE}"
+        "/data/user/0/${com.virtualstage.BuildConfig.APPLICATION_ID}/files/${StageConstants.DAEMON_APP_ENDPOINT_FILE}"
 
     @Volatile private var appEndpointFile: File? = null
     @Volatile private var appPrefsContext: Context? = null
-    @Volatile private var preferredBackendMode: BackendMode = BackendMode.AUTO
+    @Volatile private var preferredBackendMode: BackendMode =
+        if (com.virtualstage.BuildConfig.SHIZUKU_ONLY) BackendMode.SHIZUKU else BackendMode.AUTO
     @Volatile private var preferLoopback = false
     @Volatile private var lastTransport = "none"
     @Volatile private var loggedFallback = false
@@ -604,6 +605,9 @@ internal object DaemonClient {
             StageConfig.fromJson(raw)
         } else {
             StageConfig.fromJson(prefs.getString(PREF_CONFIG_JSON, null))
+        }
+        if (com.virtualstage.BuildConfig.SHIZUKU_ONLY) {
+            return base.copy(backendMode = BackendMode.SHIZUKU)
         }
         val modeRaw = prefs.getString(PREF_BACKEND_MODE, null)
         return if (!modeRaw.isNullOrBlank()) {

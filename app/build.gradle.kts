@@ -64,6 +64,9 @@ fun isWorkTreeDirty(): Boolean = try {
 
 val versionCodeOffset = 100
 val fallbackVersionName = "0.1.0-beta"
+val isShizukuOnly = (findProperty("shizukuOnly") as String?)?.equals("true", ignoreCase = true) == true
+val customAppId = (findProperty("virtualStageAppId") as String?)?.takeIf { it.isNotBlank() }
+val customAppLabel = (findProperty("virtualStageAppLabel") as String?)?.takeIf { it.isNotBlank() }
 val releaseVersionName = versionNameFromTag(latestGitTag(fallbackVersionName))
 val appVersionName = (findProperty("virtualStageVersionName") as String?)?.takeIf { it.isNotBlank() }
     ?: if (isWorkTreeDirty()) "$releaseVersionName-local" else releaseVersionName
@@ -115,13 +118,20 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.linoleic.virtualstage"
+        applicationId = customAppId ?: if (isShizukuOnly) "com.twiash.displaystage" else "io.github.linoleic.virtualstage"
         minSdk = 30
         targetSdk = 36
         versionCode = appVersionCode
-        versionName = appVersionName
+        versionName = if (isShizukuOnly && !appVersionName.endsWith("-shizuku")) "$appVersionName-shizuku" else appVersionName
+        manifestPlaceholders["appLabel"] = customAppLabel ?: if (isShizukuOnly) "DisplayStage" else "@string/app_name"
+        buildConfigField("boolean", "SHIZUKU_ONLY", isShizukuOnly.toString())
         buildConfigField("String", "HOOK_BUILD_ID", "\"${getGitBuildId()}\"")
         buildConfigField("String", "HOOK_CONTENT_HASH", "\"${computeHookContentHash()}\"")
+    }
+
+    if (isShizukuOnly) {
+        sourceSets.getByName("debug").manifest.srcFile("src/shizukuOnly/AndroidManifest.xml")
+        sourceSets.getByName("release").manifest.srcFile("src/shizukuOnly/AndroidManifest.xml")
     }
 
     signingConfigs {
@@ -140,7 +150,7 @@ android {
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                if (isShizukuOnly) "proguard-shizuku-only.pro" else "proguard-rules.pro"
             )
             if (hasReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
@@ -166,6 +176,9 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            if (isShizukuOnly) {
+                excludes += "/META-INF/xposed/**"
+            }
         }
     }
 }

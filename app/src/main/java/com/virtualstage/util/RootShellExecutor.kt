@@ -40,6 +40,7 @@ internal class RootShellExecutor {
     }
 
     private fun runCommand(cmd: String, timeoutSeconds: Long): ShellExecResult {
+        if (com.virtualstage.BuildConfig.SHIZUKU_ONLY) return ShellExecResult(-1, emptyList())
         var session = borrow()
         for (attempt in 0..1) {
             if (session == null) return ShellExecResult(-1, emptyList())

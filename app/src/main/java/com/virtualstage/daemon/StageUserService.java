@@ -73,6 +73,7 @@ public class StageUserService extends IStageUserService.Stub {
             boolean isShizukuShell = Process.myUid() != 0 && Process.myUid() != Process.SYSTEM_UID;
             cur = new StageDaemon(ctx, isShizukuShell);
             cur.startWatchdog();
+            cur.startLoopbackListenerForService(streamPool);
             daemon = cur;
             Log.i(TAG, "StageUserService daemon ready pid=" + Process.myPid() + " uid=" + Process.myUid() + " shizukuMode=" + isShizukuShell);
             return cur;
