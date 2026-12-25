@@ -458,6 +458,7 @@ public final class StageDaemon {
                         sendSafetyAlertToApp(safetyTrigger.reason, safetyTrigger.displayValue, stagedCount);
                     }
                     syncWakeLock();
+                    FgaBridgeHelper.refreshEndpointsIfEmpty(systemContext, shizukuMode, loopbackPort, loopbackToken, Process.myPid());
                 } catch (InterruptedException e) {
                     break;
                 } catch (Throwable tr) {
@@ -652,6 +653,7 @@ public final class StageDaemon {
             writeEndpointSecurely(appEndpoint, json, cachedAppUid > 0 ? cachedAppUid : -1);
         }
         writeEndpointSecurely(new File(StageConstants.DAEMON_SYS_ENDPOINT_PATH), json, Process.SYSTEM_UID);
+        FgaBridgeHelper.publishEndpoints(systemContext, shizukuMode, json);
     }
 
     private void clearLoopbackEndpoints() {
@@ -663,6 +665,7 @@ public final class StageDaemon {
         if (sysEndpoint.exists()) {
             DaemonLoopbackAuth.writeFileInPlace(sysEndpoint, "");
         }
+        FgaBridgeHelper.clearEndpoints(systemContext, shizukuMode);
     }
 
     private File resolveAppEndpointFile() {
@@ -759,6 +762,14 @@ public final class StageDaemon {
         }
         if (upper.startsWith("PREVIEW_H264")) {
             h264Service.handleH264Stream(trimmed, rawOut);
+            return;
+        }
+        if (upper.startsWith("CAPTURE_RGBA_STREAM")) {
+            FgaBridgeHelper.handleCaptureRgbaStream(displayPool, captureService, running, trimmed, rawIn, rawOut);
+            return;
+        }
+        if (upper.startsWith("CAPTURE_RGBA")) {
+            FgaBridgeHelper.handleCaptureRgba(displayPool, captureService, trimmed, rawOut);
             return;
         }
         if (upper.startsWith("INPUT_STREAM")) {
@@ -927,6 +938,8 @@ public final class StageDaemon {
                     int rot = displayPool.toggleDisplayRotation(did);
                     return new JSONObject().put("ok", rot >= 0).put("displayId", did).put("rotation", rot).toString();
                 }
+                case "FIND_TASK":
+                    return FgaBridgeHelper.findStagedTaskJson(displayPool, taskQuery, parts.length >= 2 ? parts[1].trim() : "").toString();
                 case "PUBLISH_ENDPOINTS":
                     if (loopbackPort > 0 && loopbackToken != null) {
                         publishLoopbackEndpoints();

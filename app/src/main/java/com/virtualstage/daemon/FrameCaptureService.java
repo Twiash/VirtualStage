@@ -194,6 +194,39 @@ final class FrameCaptureService {
         }
     }
 
+    RawFrame captureSlotRgbaScaled(VirtualDisplayPool.StageSlot slot, int targetW, int targetH) {
+        if (targetW <= 0 || targetH <= 0) {
+            return captureSlotRgba(slot);
+        }
+        Bitmap bmp = captureUprightBitmap(slot);
+        if (bmp == null) {
+            return null;
+        }
+        Bitmap scaled = null;
+        try {
+            Bitmap active = bmp;
+            if (bmp.getWidth() != targetW || bmp.getHeight() != targetH) {
+                scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true);
+                active = scaled;
+            }
+            int w = active.getWidth();
+            int h = active.getHeight();
+            ByteBuffer buf = ByteBuffer.allocate(w * h * 4);
+            active.copyPixelsToBuffer(buf);
+            byte[] rgba = buf.array();
+            if (rgba.length >= 4) {
+                rgba[rgba.length - 1] = (byte) 0xFF;
+            }
+            return new RawFrame(w, h, rgba);
+        } catch (Throwable t) {
+            Log.w(TAG, "captureSlotRgbaScaled failed on D#" + slot.displayId + ": " + t.getMessage());
+            return null;
+        } finally {
+            if (scaled != null && !scaled.isRecycled()) scaled.recycle();
+            if (!bmp.isRecycled()) bmp.recycle();
+        }
+    }
+
     byte[] captureSlotPng(VirtualDisplayPool.StageSlot slot) {
         Bitmap bmp = captureUprightBitmap(slot);
         if (bmp == null) {
