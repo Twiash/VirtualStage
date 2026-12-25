@@ -12,6 +12,10 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,25 +31,35 @@ import org.json.JSONObject;
 final class FgaBridgeHelper {
 
     private static final String TAG = StageConstants.DAEMON_TAG;
+    private static final long REFRESH_INTERVAL_MS = 15_000L;
     private static final String[] BRIDGE_CLIENT_PACKAGES = new String[] {
             "io.github.fate_grand_automata",
             "io.github.fate_grand_automata.debug",
             "io.github.fate_grand_automata.test"
     };
 
+    private static volatile Boolean isolatedMntNs;
+    private static volatile long lastRefreshMs = 0L;
+
     private FgaBridgeHelper() {
     }
 
     static void publishEndpoints(Context ctx, boolean shizukuMode, String json) {
         if (json == null || json.isEmpty()) return;
+        lastRefreshMs = System.currentTimeMillis();
+        if (!shizukuMode && isIsolatedMountNamespace()) {
+            syncAllEndpointsInGlobalNs(json, false);
+            return;
+        }
         for (String pkg : BRIDGE_CLIENT_PACKAGES) {
             try {
-                File endpoint = resolveClientEndpointFile(ctx, pkg);
+                File endpoint = resolveExistingClientEndpointFile(ctx, pkg);
                 if (endpoint != null) {
                     int uid = resolveClientUid(ctx, pkg, endpoint.getParentFile());
                     writeEndpointInPlaceOrCreate(endpoint, json, uid);
-                } else {
-                    writeEndpointInGlobalNs(shizukuMode, pkg, json, false);
+                } else if (!shizukuMode) {
+                    syncAllEndpointsInGlobalNs(json, false);
+                    return;
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "Failed publishing bridge endpoint for " + pkg + ": " + t.getMessage());
@@ -55,23 +69,26 @@ final class FgaBridgeHelper {
 
     static void refreshEndpointsIfEmpty(Context ctx, boolean shizukuMode, int port, String token, int pid) {
         if (port <= 0 || token == null) return;
-        String json = null;
+        long now = System.currentTimeMillis();
+        if (now - lastRefreshMs < REFRESH_INTERVAL_MS) return;
+        lastRefreshMs = now;
+
+        String json = new LoopbackEndpoint(port, token, pid).toJson();
+        if (!shizukuMode && isIsolatedMountNamespace()) {
+            syncAllEndpointsInGlobalNs(json, true);
+            return;
+        }
         for (String pkg : BRIDGE_CLIENT_PACKAGES) {
             try {
-                File endpoint = resolveClientEndpointFile(ctx, pkg);
+                File endpoint = resolveExistingClientEndpointFile(ctx, pkg);
                 if (endpoint != null) {
-                    if (!endpoint.exists() || endpoint.length() == 0L) {
-                        if (json == null) {
-                            json = new LoopbackEndpoint(port, token, pid).toJson();
-                        }
+                    if (!endpointMatches(endpoint, json)) {
                         int uid = resolveClientUid(ctx, pkg, endpoint.getParentFile());
                         writeEndpointInPlaceOrCreate(endpoint, json, uid);
                     }
-                } else {
-                    if (json == null) {
-                        json = new LoopbackEndpoint(port, token, pid).toJson();
-                    }
-                    writeEndpointInGlobalNs(shizukuMode, pkg, json, true);
+                } else if (!shizukuMode) {
+                    syncAllEndpointsInGlobalNs(json, true);
+                    return;
                 }
             } catch (Throwable ignored) {
             }
@@ -79,13 +96,18 @@ final class FgaBridgeHelper {
     }
 
     static void clearEndpoints(Context ctx, boolean shizukuMode) {
+        if (!shizukuMode && isIsolatedMountNamespace()) {
+            syncAllEndpointsInGlobalNs("", false);
+            return;
+        }
         for (String pkg : BRIDGE_CLIENT_PACKAGES) {
             try {
-                File endpoint = resolveClientEndpointFile(ctx, pkg);
+                File endpoint = resolveExistingClientEndpointFile(ctx, pkg);
                 if (endpoint != null && endpoint.exists()) {
                     DaemonLoopbackAuth.writeFileInPlace(endpoint, "");
-                } else {
-                    writeEndpointInGlobalNs(shizukuMode, pkg, "", false);
+                } else if (!shizukuMode) {
+                    syncAllEndpointsInGlobalNs("", false);
+                    return;
                 }
             } catch (Throwable ignored) {
             }
@@ -198,15 +220,54 @@ final class FgaBridgeHelper {
         }
     }
 
-    private static File resolveClientEndpointFile(Context ctx, String pkg) {
+    private static boolean isIsolatedMountNamespace() {
+        Boolean cached = isolatedMntNs;
+        if (cached != null) return cached;
+        boolean isolated = false;
+        try {
+            String selfNs = Os.readlink("/proc/self/ns/mnt");
+            String initNs = Os.readlink("/proc/1/ns/mnt");
+            isolated = selfNs != null && initNs != null && !selfNs.equals(initNs);
+        } catch (Throwable t) {
+            Log.w(TAG, "Mount namespace check failed: " + t.getMessage());
+        }
+        isolatedMntNs = isolated;
+        return isolated;
+    }
+
+    private static boolean endpointMatches(File endpoint, String expectedJson) {
+        if (!endpoint.isFile()) return false;
+        try {
+            String current = new String(Files.readAllBytes(endpoint.toPath()), StandardCharsets.UTF_8).trim();
+            return expectedJson.equals(current);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static File resolveExistingClientEndpointFile(Context ctx, String pkg) {
+        File dataDir = null;
         try {
             ApplicationInfo info = ctx.getPackageManager().getApplicationInfo(pkg, 0);
             if (info != null && info.dataDir != null && !info.dataDir.isEmpty()) {
-                return new File(new File(info.dataDir, "files"), StageConstants.DAEMON_APP_ENDPOINT_FILE);
+                dataDir = new File(info.dataDir);
             }
         } catch (Throwable ignored) {
         }
-        File filesDir = new File("/data/user/0/" + pkg + "/files");
+        if (dataDir == null) {
+            dataDir = new File("/data/user/0/" + pkg);
+        }
+        if (!dataDir.isDirectory()) {
+            return null;
+        }
+        try {
+            if (Os.stat(dataDir.getAbsolutePath()).st_uid <= 0) {
+                return null;
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+        File filesDir = new File(dataDir, "files");
         if (filesDir.isDirectory()) {
             return new File(filesDir, StageConstants.DAEMON_APP_ENDPOINT_FILE);
         }
@@ -230,22 +291,14 @@ final class FgaBridgeHelper {
 
     private static void writeEndpointInPlaceOrCreate(File file, String json, int ownerUid) {
         try {
-            if (file.exists()) {
-                DaemonLoopbackAuth.writeFileInPlace(file, json);
-                return;
-            }
             File parent = file.getParentFile();
-            if (parent != null && !parent.exists()) {
-                parent.mkdirs();
-            }
+            if (parent == null || !parent.isDirectory()) return;
             if (!DaemonLoopbackAuth.writeFileInPlace(file, json)) return;
             Os.chmod(file.getAbsolutePath(), 0600);
             if (ownerUid > 0) {
                 Os.chown(file.getAbsolutePath(), ownerUid, ownerUid);
             }
-            if (parent != null && parent.exists()) {
-                syncSelinuxContext(parent.getAbsolutePath(), file.getAbsolutePath());
-            }
+            syncSelinuxContext(parent.getAbsolutePath(), file.getAbsolutePath());
         } catch (Throwable t) {
             Log.w(TAG, "Failed writing bridge endpoint " + file.getAbsolutePath() + ": " + t.getMessage());
         }
@@ -263,27 +316,55 @@ final class FgaBridgeHelper {
         }
     }
 
-    private static void writeEndpointInGlobalNs(boolean shizukuMode, String pkg, String json, boolean onlyIfEmpty) {
-        if (shizukuMode || pkg == null || pkg.isEmpty()) return;
-        String dir = "/data/user/0/" + pkg + "/files";
-        String path = dir + "/" + StageConstants.DAEMON_APP_ENDPOINT_FILE;
-        String cond = onlyIfEmpty ? "[ -d \"$1\" ] && [ ! -s \"$2\" ]" : "[ -d \"$1\" ]";
-        String script = "if " + cond + "; then "
-                + "printf '%s' \"$3\" > \"$2\"; "
-                + "uid=$(stat -c %u \"$1\" 2>/dev/null); "
-                + "if [ -n \"$uid\" ]; then chown \"$uid:$uid\" \"$2\" 2>/dev/null; fi; "
-                + "chmod 600 \"$2\" 2>/dev/null; "
-                + "ctx=$(ls -Zd \"$1\" 2>/dev/null | awk '{print $1}'); "
-                + "if [ -n \"$ctx\" ]; then chcon \"$ctx\" \"$2\" 2>/dev/null; fi; "
-                + "fi";
+    private static void syncAllEndpointsInGlobalNs(String json, boolean onlyIfDifferent) {
+        String script = "json=\"$1\"; only_diff=\"$2\"; fname=\"$3\"; shift 3; "
+                + "for pkg in \"$@\"; do "
+                + "base=\"/data/user/0/$pkg\"; "
+                + "[ -d \"$base\" ] || continue; "
+                + "uid=$(stat -c %u \"$base\" 2>/dev/null); "
+                + "[ -n \"$uid\" ] && [ \"$uid\" -gt 0 ] 2>/dev/null || continue; "
+                + "dir=\"$base/files\"; "
+                + "path=\"$dir/$fname\"; "
+                + "if [ -z \"$json\" ]; then "
+                + "if [ -f \"$path\" ]; then printf '' > \"$path\" 2>/dev/null; fi; "
+                + "continue; "
+                + "fi; "
+                + "if [ ! -d \"$dir\" ]; then "
+                + "mkdir -p \"$dir\" 2>/dev/null || continue; "
+                + "chown \"$uid:$uid\" \"$dir\" 2>/dev/null; "
+                + "chmod 771 \"$dir\" 2>/dev/null; "
+                + "bctx=$(ls -Zd \"$base\" 2>/dev/null | awk '{print $1}'); "
+                + "if [ -n \"$bctx\" ]; then chcon \"$bctx\" \"$dir\" 2>/dev/null; fi; "
+                + "fi; "
+                + "if [ \"$only_diff\" = \"1\" ] && [ -f \"$path\" ]; then "
+                + "cur=$(cat \"$path\" 2>/dev/null); "
+                + "if [ \"$cur\" = \"$json\" ]; then continue; fi; "
+                + "fi; "
+                + "printf '%s' \"$json\" > \"$path\" 2>/dev/null || continue; "
+                + "chown \"$uid:$uid\" \"$path\" 2>/dev/null; "
+                + "chmod 600 \"$path\" 2>/dev/null; "
+                + "dctx=$(ls -Zd \"$dir\" 2>/dev/null | awk '{print $1}'); "
+                + "if [ -n \"$dctx\" ]; then chcon \"$dctx\" \"$path\" 2>/dev/null; fi; "
+                + "done";
+        List<String> cmd = new ArrayList<>();
+        cmd.add("/system/bin/nsenter");
+        cmd.add("-t");
+        cmd.add("1");
+        cmd.add("-m");
+        cmd.add("--");
+        cmd.add("/system/bin/sh");
+        cmd.add("-c");
+        cmd.add(script);
+        cmd.add("_");
+        cmd.add(json != null ? json : "");
+        cmd.add(onlyIfDifferent ? "1" : "0");
+        cmd.add(StageConstants.DAEMON_APP_ENDPOINT_FILE);
+        cmd.addAll(Arrays.asList(BRIDGE_CLIENT_PACKAGES));
         try {
-            java.lang.Process p = new ProcessBuilder(
-                    "/system/bin/nsenter", "-t", "1", "-m", "--",
-                    "/system/bin/sh", "-c", script, "_", dir, path, json
-            ).start();
-            p.waitFor(2, TimeUnit.SECONDS);
+            java.lang.Process p = new ProcessBuilder(cmd).start();
+            p.waitFor(3, TimeUnit.SECONDS);
         } catch (Throwable t) {
-            Log.w(TAG, "writeEndpointInGlobalNs failed for " + pkg + ": " + t.getMessage());
+            Log.w(TAG, "syncAllEndpointsInGlobalNs failed: " + t.getMessage());
         }
     }
 
