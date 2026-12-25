@@ -63,6 +63,7 @@ class VirtualStageModule : XposedModule() {
     @Volatile private var mutedUids: Set<Int> = emptySet()
     @Volatile private var hasMutedSettingSynced = false
     @Volatile private var stagedPackages: Set<String> = emptySet()
+    private val companionExemptions = CompanionExemptionRegistry()
     private val stagedTaskDisplays = ConcurrentHashMap<Int, Int>()
     private val stagedTaskPackages = ConcurrentHashMap<Int, String>()
     private val topTaskLock = Any()
@@ -307,6 +308,7 @@ class VirtualStageModule : XposedModule() {
     }
 
     private fun isUidExempt(uid: Int): Boolean {
+        if (companionExemptions.isUidExempt(uid)) return true
         return HookExemptionPolicy.isUidExempt(
             uid = uid,
             stagedUids = stagedUids,
@@ -337,7 +339,7 @@ class VirtualStageModule : XposedModule() {
     }
 
     private fun isPackageExempt(pkg: String): Boolean {
-        if (pkg in stagedPackages) return true
+        if (pkg in stagedPackages || companionExemptions.isPackageExempt(pkg)) return true
         if (blackoutController?.isBlackoutActive() == true && pkg in cachedConfig.whitelistPackages) return true
         return false
     }
@@ -482,6 +484,7 @@ class VirtualStageModule : XposedModule() {
             stagedCount = newStagedCount
             stagedUids = newStagedUids
             stagedPackages = newStagedPackages
+            companionExemptions.sync(newStagedCount > 0, pm)
             stagedTaskDisplays.keys.retainAll(newStagedTaskDisplays.keys)
             stagedTaskDisplays.putAll(newStagedTaskDisplays)
             stagedTaskPackages.keys.retainAll(newStagedTaskPackages.keys)
